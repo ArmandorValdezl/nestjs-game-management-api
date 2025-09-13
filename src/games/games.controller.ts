@@ -11,21 +11,19 @@ export class GamesController {
   constructor(private readonly gamesService: GamesService) {}
 
   @Post() // <-- Este decorador define un endpoint POST a /games
-  async create(@Body() createGameDto: CreateGameDto): Promise<Game> {
+  async create(@Body() createGameDto: CreateGameDto) {
     return this.gamesService.createGame(createGameDto);
   }
   
   // --- Nuevo endpoint para unirse a una partida ---
-  @Post(':id/join') // <-- Aquí definimos la ruta con el parámetro de ID
+  @Post(':id/join')
   async join(
     @Param('id') gameId: string,
     @Body() joinGameDto: JoinGameDto
-  ): Promise<Game> {
-    // Usamos un try-catch para manejar los errores lanzados desde el servicio
+  ) {
     try {
       return await this.gamesService.joinGame(gameId, joinGameDto);
     } catch (error) {
-      // Re-lanzamos la excepción para que NestJS la maneje como un error HTTP
       throw error;
     }
   }
@@ -49,5 +47,4 @@ export class GamesController {
   async end(@Param('id') gameId: string): Promise<Game> {
     return this.gamesService.endGame(gameId);
   }
-
 }

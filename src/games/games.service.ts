@@ -3,60 +3,137 @@ import { Injectable, NotFoundException, BadRequestException } from '@nestjs/comm
 import { InjectModel } from '@nestjs/sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import { Game } from './game.model';
-import { CreateGameDto } from './dto/create-game.dto';
+import { CreateGameDto, GameState } from './dto/create-game.dto';
 import { JoinGameDto } from './dto/join-game.dto';
+import { User } from 'src/users/entities/user.entity';
+import { UsersService } from 'src/users/users.service';
+import { GameWithAssociations } from './game-with-associations';
 
 @Injectable()
 export class GamesService {
   constructor(
+
     @InjectModel(Game) private readonly gameModel: typeof Game,
-    private readonly sequelize: Sequelize // ← esta línea es clave
+    private readonly sequelize: Sequelize, // ← esta línea es clave
+
+     @InjectModel(User) private readonly userModel: typeof User, // <-- ¡Inyectamos el modelo User!
+     private readonly usersService: UsersService,
+
   ) {}
+  
 
-async createGame(createGameDto: CreateGameDto): Promise<Game> {
-    // Aquí es donde aplicamos la solución
-    // Usamos el 'spread operator' para pasar todas las propiedades del DTO
-    // y dejamos que Sequelize se encargue de la creación.
+async createGame(createGameDto: CreateGameDto) {
+const { name, maxPlayers, userId, state } = createGameDto;
+  try {
+
     const newGame = await this.gameModel.create({
-      ...createGameDto, players: [] as string[],  // Usamos 'spread operator' para pasar todas las propiedades del DTO
-    } as Game); // Le decimos a TypeScript que trate este objeto como un tipo 'Game'
+      name: name,
+      maxPlayers: maxPlayers,
+      state: state || 'waiting', // Valor por defecto 'waiting' si no se proporciona
+      players: [] as User[],
+      score: null,
+    }); 
+  
+    // Si se proporciona un userId, asociamos el usuario creador al juego
+    if (userId) {
+        const user = await this.userModel.findByPk(userId);
+        if (user) {
+          await newGame.$add('players', user); // Usamos $add para asociar el usuario
+        } else {
+          throw new NotFoundException(`Usuario con ID "${userId}" no encontrado.`);
+        }     
+      }
 
-    return newGame;
+    return newGame; 
+    
+  } catch (error) {
+  if (error instanceof NotFoundException) {
+    throw error;
+  }
+  throw new BadRequestException('Error al crear la partida.');
+}
+  
+
+}
+
+
+
+//  -----------------------------------------------------------------------------------------
+//  ------------------------------- Método para unirse a una partida ------------------------
+//  -----------------------------------------------------------------------------------------
+  
+
+  
+async joinGame(gameId: string, joinGameDto: JoinGameDto) {
+  const { userId } = joinGameDto;
+
+  if (!userId) {
+    throw new BadRequestException('userId is required to join a game');
   }
 
-  // -----------------------------------------------------------------------------------------
-  // ------------------------------- Método para unirse a una partida ------------------------
-  // -----------------------------------------------------------------------------------------
-  
-async joinGame(gameId: string, joinGameDto: JoinGameDto): Promise<Game> {
-  return await this.sequelize.transaction(async (t) => {
-    const game = await this.gameModel.findOne({
-      where: { id: gameId, state: 'waiting' },
-      transaction: t,
-      lock: t.LOCK.UPDATE,
-    });
-
-    if (!game) {
-      throw new NotFoundException(`Partida con ID "${gameId}" no encontrada.`);
-    }
-
-    const players = Array.isArray(game.players) ? game.players : [];
-
-    if (players.length >= game.maxPlayers) {
-      throw new BadRequestException('La partida ya está llena.');
-    }
-
-    if (players.includes(joinGameDto.playerName)) {
-      throw new BadRequestException('Ya estás en esta partida.');
-    }
-
-    game.set('players', [...players, joinGameDto.playerName]);
-    await game.save({ fields: ['players'], transaction: t });
-    console.log('Jugadores actualizados:', game.players);
-
-    return game;
+  const game = await this.gameModel.findByPk(gameId, {
+    include: [{ model: User, as: 'players' }],
   });
+
+  if (!game) {
+    throw new NotFoundException(`Game with ID "${gameId}" not found`);
+  }
+
+  if (game.state !== GameState.WAITING) {
+    console.log(game.state + " contra lo que dice GameState "+ GameState.WAITING);
+    throw new BadRequestException('Cannot join a game that is not in WAITING state');
+  }
+
+  const user = await this.userModel.findByPk(userId);
+
+  if (!user) {
+    throw new NotFoundException(`User with ID "${userId}" not found`);
+  }
+
+  const alreadyJoined = game.players.find((player) => player.id === userId);
+  if (alreadyJoined) {
+    throw new BadRequestException('User already joined this game');
+  }
+
+  const userGames = await this.gameModel.findAll({
+    include: [
+      {
+        model: User,
+        as: 'players',
+        attributes: ['id', 'fullName'],
+        where: { id: userId },
+        through: { attributes: [] },
+      },
+    ],
+  });
+
+  const activeGame = userGames.find(
+    (g) => g.state === GameState.WAITING || g.state === GameState.IN_PROGRESS,
+  );
+
+  if (activeGame) {
+    throw new BadRequestException(
+      `User is already in another active game (${activeGame.name})`,
+    );
+  }
+
+  if (game.players.length >= game.maxPlayers) {
+    throw new BadRequestException('Game is full');
+  }
+
+  await game.$add('players', user);
+
+  const updatedGame = await this.gameModel.findByPk(gameId, {
+    include: [{ model: User, as: 'players', attributes: ['username', 'fullName'] }], 
+              
+  });
+
+  return {
+    message: `User ${user.fullName} has joined the game ${game.name}`,
+    players: updatedGame ? updatedGame.players : [],
+  };
 }
+
 
   // -----------------------------------------------------------------------------------------
   // ------------------------------- Nuevo método para iniciar una partida -------------------
@@ -136,19 +213,16 @@ async joinGame(gameId: string, joinGameDto: JoinGameDto): Promise<Game> {
     }
 
     // 4. Calculamos y guardamos el puntaje
-    const finalScore = {};
-    for (const player of game.players) {
-      // Para este ejercicio, asignamos un puntaje aleatorio entre 1 y 100
-      finalScore[player] = Math.floor(Math.random() * 100) + 1;
-    }
+    // const finalScore = {};
+    // for (const player of game.players) {
+    //   // Para este ejercicio, asignamos un puntaje aleatorio entre 1 y 100
+    //   finalScore[player] = Math.floor(Math.random() * 100) + 1;
+    // }
 
-    game.score = finalScore;
+    //game.score = finalScore;
     game.state = 'finished';
 
     return game.save();
   }
 }
-
-
-
 

@@ -1,16 +1,25 @@
-// src/games/game.model.ts
-import { Model, Table, Column, DataType } from 'sequelize-typescript';
+import {
+  Model,
+  Table,
+  Column,
+  DataType,
+  BelongsToMany,
+  PrimaryKey,
+  Default,
+} from 'sequelize-typescript';
+import { User } from '../users/entities/user.entity';
+import { GamePlayer } from './dto/game-player.entity';
 
 @Table({
   tableName: 'games',
   timestamps: true,
 })
-export class Game extends Model<Game> {
-
+export class Game extends Model {
+  @PrimaryKey
+  @Default(DataType.UUIDV4)
   @Column({
     type: DataType.UUID,
-    defaultValue: DataType.UUIDV4,
-    primaryKey: true,
+    allowNull: false,
   })
   declare id: string;
 
@@ -27,24 +36,19 @@ export class Game extends Model<Game> {
   declare maxPlayers: number;
 
   @Column({
-    type: DataType.ARRAY(DataType.STRING),
-    allowNull: false,
-    defaultValue: [], // <-- El valor por defecto es crucial
-  })
-  declare players: string[]; // <-- Sigue siendo un arreglo de strings
-
-  @Column({
+    field: 'state',
     type: DataType.ENUM('waiting', 'in_progress', 'finished'),
     allowNull: false,
     defaultValue: 'waiting',
   })
-  declare state: string;
+  declare state: 'waiting' | 'in_progress' | 'finished';
 
   @Column({
     type: DataType.JSONB,
-    defaultValue: {},
-    allowNull: false,
+    allowNull: true,
   })
-  declare score: object;
+  declare score: object | null;
 
+  @BelongsToMany(() => User, () => GamePlayer)
+  declare players: User[]; // <-- ¡AÑADIDO 'declare'!
 }
