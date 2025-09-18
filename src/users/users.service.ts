@@ -1,10 +1,17 @@
-import { Injectable } from '@nestjs/common';
+// srx/users/users.service.ts
+
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
+import { LoginUserDto } from './dto/login-user.dto'
 import { User } from './entities/user.entity';
+import { UserRole } from './interfaces/userRole.interface';
+import { JwtPayload } from './interfaces/jwt-payload.interface';
+import { JwtService } from '@nestjs/jwt';
 import { BadRequestException, InternalServerErrorException, Logger } from '@nestjs/common';
 import { NotFoundException } from '@nestjs/common';
+import * as bcrypt  from 'bcrypt';
 
 @Injectable()
 export class UsersService {
@@ -18,26 +25,70 @@ export class UsersService {
       findOne: (options?: object) => Promise<User | null>;
     },
 
+    private readonly jwtService: JwtService,
+
   ) {}
 
   async create(createUserDto: CreateUserDto) {
-    const { username, fullname, email } = createUserDto;
+    const { username, fullname, email, password } = createUserDto;
     try {
       const newUser = await this.userModel.create({
         username: username,
+        password: bcrypt.hashSync(password, 16),
         fullName: fullname,
         email: email,
-        isActive: createUserDto.isActive,
+        role: [UserRole.PLAYER],
+        isActive: true,
 
       });
 
-      return newUser;
+      return {
+        message: 'User created successfully',
+
+        id: newUser.id,
+        fullname: newUser.fullName,
+        username: newUser.username,
+
+
+      };
 
     } catch (error) {
       this.handleDBException(error);
     }
     
     // return 'This action adds a new user';
+  }
+
+  async login(loginUserDto: LoginUserDto) {
+    const { username, password } = loginUserDto;
+    const user= await this.userModel.findOne({
+      where: {
+        isActive: true,
+        username: username,
+        
+      }
+
+    })
+      if (!user) {
+        throw new UnauthorizedException('Invalid credentials');
+
+      }
+
+      if (!bcrypt.compareSync(password, user.password)) {
+        throw new UnauthorizedException('Invalid credentials');
+      }
+
+    return{
+      token: this.getJwtToken({
+        id: user.id,
+      }),
+      user:{
+        id: user.id,
+        fullname: user.fullName,
+        email: user.email,
+      }
+      
+    }
   }
 
   async findAll() {
@@ -48,10 +99,11 @@ export class UsersService {
   async findOne(id: number) {
     const user = await this.userModel.findOne({  where: { id: id,} });
     if (!user) {
-      throw new BadRequestException(`User with id: #${id} not found`);
+      throw new NotFoundException(`User with id: #${id} not found`);
     }
+    const { password, ...userData } = user.get({ plain: true });
 
-    return `This action returns a #${id} user`;
+    return userData;
   }
 // --- MÉTODO PARA ACTUALIZAR USUARIOS ---
 async update(id: number, updateUserDto: UpdateUserDto): Promise<{ message: string }> {
@@ -85,6 +137,10 @@ async update(id: number, updateUserDto: UpdateUserDto): Promise<{ message: strin
   return { message: `User with ID ${id} deleted successfully.` };
 }
 
+
+  private getJwtToken(payload: JwtPayload) {
+    return this.jwtService.sign(payload);
+  }
 
   private handleDBException(error: any) {
     this.logger.error(error); // Imprimimos el error completo para fines de depuración

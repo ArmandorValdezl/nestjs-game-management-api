@@ -1,6 +1,9 @@
+// src /users/entity/user.entity.ts
+
 import { Model, Table, DataType, Column, BelongsToMany, PrimaryKey, AutoIncrement } from 'sequelize-typescript';
 import { Game } from 'src/games/game.model';
 import { GamePlayer } from 'src/games/dto/game-player.entity';
+import { UserRole } from '../interfaces/userRole.interface';
 
 @Table({ tableName: 'Users' })
 export class User extends Model {
@@ -31,6 +34,18 @@ export class User extends Model {
     unique: true,
   })
   declare email: string;
+
+  @Column({
+    type: DataType.STRING,
+    allowNull: false,
+  })
+  declare password: string;
+
+  @Column({
+    type: DataType.ARRAY(DataType.ENUM(UserRole.ADMIN, UserRole.PLAYER)),
+    allowNull: false,
+  })
+  role: UserRole[];
 
   @Column({
     type: DataType.BOOLEAN,
